@@ -94,24 +94,29 @@ instead.
 
 On Linux the download server runs as a systemd service. **[Running the
 download server under systemd](docs/Running-under-systemd.md)** installs it
-step by step: publishing it, the unit `--systemd-unit` writes, the first
-start and its password, where its files lie, downloads over HTTPS with
+step by step: publishing it, the unit `--systemd-unit` writes, the socket
+unit `--systemd-socket` writes, the first start and its password, where its files lie, downloads over HTTPS with
 certbot's certificate, and updating it. In short:
 
 ```
 dotnet publish DownloadServerCLI --configuration Release --runtime linux-x64 --output /opt/downloadservercli
 mkdir -p /etc/downloadservercli; cp you.pub /etc/downloadservercli/
-/opt/downloadservercli/DownloadServerCLI --systemd-unit --any --authorize-ssh-key root=/etc/downloadservercli/you.pub > /etc/systemd/system/downloadservercli.service
+/opt/downloadservercli/DownloadServerCLI --systemd-unit   --any --authorize-ssh-key root=/etc/downloadservercli/you.pub > /etc/systemd/system/downloadservercli.service
+/opt/downloadservercli/DownloadServerCLI --systemd-socket --any > /etc/systemd/system/downloadservercli.socket
 systemctl daemon-reload
-systemctl enable --now downloadservercli
+systemctl enable --now downloadservercli.socket downloadservercli.service
 ssh -p 22365 root@127.0.0.1
 ```
 
 Started by systemd there is no prompt at the console, only the command line
-over SSH. What it keeps - the files offered among it - lies in
+over SSH. With the socket unit systemd holds the ports - the download port
+among them - and hands them over: one below 1024 needs no capability, and a
+restart refuses no charging station. What it keeps - the files offered among it - lies in
 `/var/lib/downloadservercli`, its logs in `/var/log/downloadservercli`.
-[`deploy/downloadservercli.service`](deploy/downloadservercli.service) is the
-unit as `--systemd-unit` writes it without any further switch.
+[`deploy/downloadservercli.service`](deploy/downloadservercli.service) and
+[`deploy/downloadservercli.socket`](deploy/downloadservercli.socket) are the
+units as `--systemd-unit` and `--systemd-socket` write them without any further
+switch.
 
 
 ### Areas and files
@@ -371,7 +376,7 @@ over SFTP. Three roles beside the node's viewer and administrators:
 | `libs/Hermod/` | the network below all of them: HTTP, TLS, SSH, SFTP and DNS |
 | `libs/Norn/` | NTS and NTP, with which the node checks its clock |
 | `libs/Styx/`, `libs/Urdr/` | the basics below that, and time stamps (RFC 3161) |
-| `deploy/` | the systemd unit, as `--systemd-unit` writes it |
+| `deploy/` | the systemd units, as `--systemd-unit` and `--systemd-socket` write them |
 | `docs/` | the guide to running it under systemd, and the picture of the test environment |
 | `.github/workflows/` | what runs on every push, and what runs at night |
 | `.github/scripts/` | the start both of them make: the server asked for its web interface, its JSON API, SSH, a file published and downloaded |

@@ -243,6 +243,52 @@ namespace cloud.charging.open.DownloadServer
 
         #endregion
 
+        #region (private static) DownloadListensOf(Rest) / FilesOf(Rest)
+
+        /// <summary>
+        /// The socket of the download port as a line of the .socket unit
+        /// --systemd-socket writes: ListenStream= on the port of --download-port
+        /// and the address of --download-listen - every address without it, as
+        /// the download port listens without it -, and none with
+        /// --no-http-downloads. The download server takes it by that port.
+        /// </summary>
+        /// <param name="Rest">The download server's own switches, as they were typed.</param>
+        private static IEnumerable<String> DownloadListensOf(IReadOnlyList<String> Rest)
+        {
+
+            if (DownloadPortOf(Rest) is not IPPort port)
+                yield break;
+
+            var address = "";
+
+            for (var i = 0; i + 1 < Rest.Count; i++)
+                if (Rest[i] == "--download-listen" && DownloadServerSettings.TryParseListen(Rest[i + 1], out var listen) &&
+                    (IPAddress) listen! is var one && DownloadServerSettings.TextOf(one) != "any")
+                    address = one.IsIPv6 ? $"[{one}]:" : $"{one}:";
+
+            yield return $"ListenStream={address}{port}";
+
+        }
+
+        /// <summary>
+        /// The directory of --files, which the download server writes into:
+        /// one elsewhere than beside the configuration is made writable by the
+        /// unit --systemd-unit writes.
+        /// </summary>
+        /// <param name="Rest">The download server's own switches, as they were typed.</param>
+        private static String? FilesOf(IReadOnlyList<String> Rest)
+        {
+
+            for (var i = 0; i + 1 < Rest.Count; i++)
+                if (Rest[i] == "--files" && !String.IsNullOrWhiteSpace(Rest[i + 1]))
+                    return Rest[i + 1];
+
+            return null;
+
+        }
+
+        #endregion
+
 
         public static async Task<Int32> Main(String[] Arguments)
         {
@@ -255,9 +301,14 @@ namespace cloud.charging.open.DownloadServer
             // server's own, as it was typed.
             var arguments = NodeArguments.Parse(Arguments);
 
-            // The download port is one of the ports --systemd-unit gives the
-            // capability for where it is below 1024 - --download-port 443.
-            if (arguments.Refused(Usage, MorePorts: [ DownloadPortOf(arguments.Rest) ]) is Int32 refused)
+            // For --systemd-unit and --systemd-socket: the download port is one
+            // of the ports the unit gives the capability for where it is below
+            // 1024 - --download-port 443 -, and one of the sockets the .socket
+            // unit holds; the directory of --files one it may write into.
+            if (arguments.Refused(Usage,
+                                  MorePorts:        [ DownloadPortOf(arguments.Rest) ],
+                                  MoreDirectories:  [ FilesOf(arguments.Rest) ],
+                                  MoreListens:      DownloadListensOf(arguments.Rest)) is Int32 refused)
                 return refused;
 
             IPPort?                 downloadPort    = null;
