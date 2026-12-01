@@ -212,9 +212,10 @@ The user of the service may not read `/etc/letsencrypt/live/`. Hand the
 certificate and its key to the service with `LoadCredential=`, which systemd
 copies for it at every start to `/run/credentials/downloadservercli.service/`.
 
-The download server's own switches are not checked when the unit is written,
-so they name those copies on the line of step 3 - with the port charging
-stations expect and the URL they reach it at:
+The switches that name files - the download server's and the web interface's
+alike - are not checked when the unit is written, so they name those copies on
+the line of step 3, with the port charging stations expect and the URL they
+reach it at:
 
 ```
 /opt/downloadservercli/DownloadServerCLI --systemd-unit --any --authorize-ssh-key root=/etc/downloadservercli/you.pub --download-port 443 --download-https-cert /run/credentials/downloadservercli.service/fullchain.pem --download-https-key /run/credentials/downloadservercli.service/privkey.pem --download-url https://downloads.example.org/ > /etc/systemd/system/downloadservercli.service
@@ -248,18 +249,11 @@ copies of a renewed certificate are made and read - `systemctl reload` is not
 enough, as systemd copies the credentials only at a start. With the socket unit
 of step 4 the restart refuses no download.
 
-**The web interface over HTTPS** is another matter: `--https-cert` and
-`--https-key` are every node's switches, and they refuse a file that is not
-there yet - so not on the line of step 3. Put the command line with them into
-the same drop-in, after an empty `ExecStart=` that clears the unit's own:
-
-```
-[Service]
-LoadCredential=fullchain.pem:/etc/letsencrypt/live/downloads.example.org/fullchain.pem
-LoadCredential=privkey.pem:/etc/letsencrypt/live/downloads.example.org/privkey.pem
-ExecStart=
-ExecStart=/opt/downloadservercli/DownloadServerCLI --any --authorize-ssh-key root=/etc/downloadservercli/you.pub --download-port 443 --download-https-cert /run/credentials/downloadservercli.service/fullchain.pem --download-https-key /run/credentials/downloadservercli.service/privkey.pem --download-url https://downloads.example.org/ --https-cert /run/credentials/downloadservercli.service/fullchain.pem --https-key /run/credentials/downloadservercli.service/privkey.pem
-```
+**The web interface over HTTPS** takes the same copies: add
+`--https-cert /run/credentials/downloadservercli.service/fullchain.pem
+--https-key /run/credentials/downloadservercli.service/privkey.pem` to the
+line with `--systemd-unit`. They are checked when the service starts, after
+systemd has made the copies.
 
 The unit written with `--download-port 443` keeps its capability to bind it;
 with the socket unit of step 4, systemd binds 443 anyway.
