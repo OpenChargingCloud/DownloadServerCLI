@@ -90,6 +90,54 @@ A start that cannot have its port ends there and says which switch to give
 instead.
 
 
+### Running it under systemd
+
+On Linux the download server runs as a systemd service, as every program of
+WWCP_Node does (its README, "Running under systemd", says all of it).
+`deploy/downloadservercli.service` is the unit as `--systemd-unit` writes it
+without any further switch; with them it starts the server with them:
+
+```
+dotnet publish DownloadServerCLI --configuration Release --runtime linux-x64 --output /opt/downloadservercli
+/opt/downloadservercli/DownloadServerCLI --systemd-unit --any --download-port 443 --authorize-ssh-key root=/etc/downloadservercli/you.pub > /etc/systemd/system/downloadservercli.service
+mkdir -p /etc/downloadservercli; cp you.pub /etc/downloadservercli/
+systemctl daemon-reload
+systemctl enable --now downloadservercli
+journalctl -u downloadservercli -f
+ssh -p 22365 root@127.0.0.1
+```
+
+Started by systemd there is no prompt at the console, only the command line
+over SSH; systemd hears `READY=1` once the server listens and `STOPPING=1`
+when it stops. What it keeps lies in `/var/lib/downloadservercli` - the
+configuration, the accounts, the certificates, and below `files/` the areas
+and the record of the downloads -, its log files in `/var/log/downloadservercli`.
+The password of the first start is not in the journal but in
+`/var/lib/downloadservercli/first-start.txt`: read it once and delete it, or
+bring your key with `--authorize-ssh-key` and none is made.
+
+A download port below 1024 - `--download-port 443` - gives the unit the one
+capability to bind it; a port the configuration file says instead is not
+known when the unit is written, so give it as a switch there. The unit runs
+as a user of its own with all of the disk read-only but its own directories:
+`--files` elsewhere than below `/var/lib/downloadservercli` needs
+`ReadWritePaths=` for that directory. Nor may that user read certbot's
+`/etc/letsencrypt/live/`: hand the certificate and its key to the service with
+`LoadCredential=`, which systemd copies for it at every start, and name them
+where systemd puts them:
+
+```
+# systemctl edit downloadservercli
+[Service]
+LoadCredential=fullchain.pem:/etc/letsencrypt/live/downloads.example.org/fullchain.pem
+LoadCredential=privkey.pem:/etc/letsencrypt/live/downloads.example.org/privkey.pem
+```
+
+with `--download-https-cert /run/credentials/downloadservercli.service/fullchain.pem`
+and `--download-https-key /run/credentials/downloadservercli.service/privkey.pem`
+in the unit, and `systemctl restart downloadservercli` as certbot's deploy hook.
+
+
 ### Areas and files
 
 The files lie in areas: one directory each below `directory`, and the first
@@ -347,6 +395,7 @@ over SFTP. Three roles beside the node's viewer and administrators:
 | `libs/Hermod/` | the network below all of them: HTTP, TLS, SSH, SFTP and DNS |
 | `libs/Norn/` | NTS and NTP, with which the node checks its clock |
 | `libs/Styx/`, `libs/Urdr/` | the basics below that, and time stamps (RFC 3161) |
+| `deploy/` | the systemd unit, as `--systemd-unit` writes it |
 | `.github/workflows/` | what runs on every push, and what runs at night |
 | `.github/scripts/` | the start both of them make: the server asked for its web interface, its JSON API, SSH, a file published and downloaded |
 

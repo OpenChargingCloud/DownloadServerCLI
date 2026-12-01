@@ -217,6 +217,33 @@ namespace cloud.charging.open.DownloadServer
         #endregion
 
 
+        #region (private static) DownloadPortOf(Rest)
+
+        /// <summary>
+        /// The port files are offered on by HTTP GET, as the download server's
+        /// own switches say it: --download-port, the default without it, none
+        /// with --no-http-downloads. For the unit --systemd-unit writes, before
+        /// these switches are read for the start; one a configuration file says
+        /// instead is on the machine the unit is for, and not known here.
+        /// </summary>
+        /// <param name="Rest">The download server's own switches, as they were typed.</param>
+        private static IPPort? DownloadPortOf(IReadOnlyList<String> Rest)
+        {
+
+            if (Rest.Contains("--no-http-downloads"))
+                return null;
+
+            for (var i = 0; i + 1 < Rest.Count; i++)
+                if (Rest[i] == "--download-port" && UInt16.TryParse(Rest[i + 1], out var port) && port > 0)
+                    return IPPort.Parse(port);
+
+            return DownloadServerSettings.DefaultHTTPDownloadPort;
+
+        }
+
+        #endregion
+
+
         public static async Task<Int32> Main(String[] Arguments)
         {
 
@@ -228,7 +255,9 @@ namespace cloud.charging.open.DownloadServer
             // server's own, as it was typed.
             var arguments = NodeArguments.Parse(Arguments);
 
-            if (arguments.Refused(Usage) is Int32 refused)
+            // The download port is one of the ports --systemd-unit gives the
+            // capability for where it is below 1024 - --download-port 443.
+            if (arguments.Refused(Usage, MorePorts: [ DownloadPortOf(arguments.Rest) ]) is Int32 refused)
                 return refused;
 
             IPPort?                 downloadPort    = null;
