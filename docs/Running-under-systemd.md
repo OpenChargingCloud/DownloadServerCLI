@@ -63,7 +63,7 @@ from the machine afterwards.
 unit then starts it with the rest of the command line, as given here:
 
 ```
-/opt/downloadservercli/DownloadServerCLI --systemd-unit --any --authorize-ssh-key root=/etc/downloadservercli/you.pub > /etc/systemd/system/downloadservercli.service
+/opt/downloadservercli/cloud.charging.open.DownloadServer --systemd-unit --any --authorize-ssh-key root=/etc/downloadservercli/you.pub > /etc/systemd/system/downloadservercli.service
 systemctl daemon-reload
 ```
 
@@ -95,7 +95,7 @@ server when it starts it (socket activation). `--systemd-socket` writes that
 `.socket` unit. Give it the same switches as in step 3:
 
 ```
-/opt/downloadservercli/DownloadServerCLI --systemd-socket --any > /etc/systemd/system/downloadservercli.socket
+/opt/downloadservercli/cloud.charging.open.DownloadServer --systemd-socket --any > /etc/systemd/system/downloadservercli.socket
 systemctl daemon-reload
 ```
 
@@ -218,8 +218,8 @@ the line of step 3, with the port charging stations expect and the URL they
 reach it at:
 
 ```
-/opt/downloadservercli/DownloadServerCLI --systemd-unit --any --authorize-ssh-key root=/etc/downloadservercli/you.pub --download-port 443 --download-https-cert /run/credentials/downloadservercli.service/fullchain.pem --download-https-key /run/credentials/downloadservercli.service/privkey.pem --download-url https://downloads.example.org/ > /etc/systemd/system/downloadservercli.service
-/opt/downloadservercli/DownloadServerCLI --systemd-socket --any --download-port 443 > /etc/systemd/system/downloadservercli.socket
+/opt/downloadservercli/cloud.charging.open.DownloadServer --systemd-unit --any --authorize-ssh-key root=/etc/downloadservercli/you.pub --download-port 443 --download-https-cert /run/credentials/downloadservercli.service/fullchain.pem --download-https-key /run/credentials/downloadservercli.service/privkey.pem --download-url https://downloads.example.org/ > /etc/systemd/system/downloadservercli.service
+/opt/downloadservercli/cloud.charging.open.DownloadServer --systemd-socket --any --download-port 443 > /etc/systemd/system/downloadservercli.socket
 systemctl daemon-reload
 ```
 

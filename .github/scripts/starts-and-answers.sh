@@ -29,7 +29,7 @@ cat > "$tmp/configuration.json" <<'JSON'
 { "downloadServer": { "httpListen": "127.0.0.1" } }
 JSON
 
-dotnet DownloadServerCLI/bin/Release/net11.0/DownloadServerCLI.dll \
+dotnet DownloadServerCLI/bin/Release/net11.0/cloud.charging.open.DownloadServer.dll \
     --port           18365 \
     --ssh-port       22465 \
     --download-port  18865 \

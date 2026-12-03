@@ -123,7 +123,7 @@ jobs:
 
       - name: The download server runs (Windows)
         if: ${{ runner.os == 'Windows' && !cancelled() }}
-        run: dotnet DownloadServerCLI/bin/Release/net11.0/DownloadServerCLI.dll --help
+        run: dotnet DownloadServerCLI/bin/Release/net11.0/cloud.charging.open.DownloadServer.dll --help
 
       # The NuGet packages of the whole solution, transitives included, and the
       # npm packages of the web interface. One leg: a property of the

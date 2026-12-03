@@ -116,7 +116,7 @@ jobs:
       # arguments parse, it exits 0.
       - name: The download server runs (Windows)
         if: runner.os == 'Windows'
-        run: dotnet DownloadServerCLI/bin/Release/net11.0/DownloadServerCLI.dll --help
+        run: dotnet DownloadServerCLI/bin/Release/net11.0/cloud.charging.open.DownloadServer.dll --help
 
       - name: Upload test results
         if: ${{ !cancelled() }}

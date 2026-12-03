@@ -101,8 +101,8 @@ certbot's certificate, and updating it. In short:
 ```
 dotnet publish DownloadServerCLI --configuration Release --runtime linux-x64 --output /opt/downloadservercli
 mkdir -p /etc/downloadservercli; cp you.pub /etc/downloadservercli/
-/opt/downloadservercli/DownloadServerCLI --systemd-unit   --any --authorize-ssh-key root=/etc/downloadservercli/you.pub > /etc/systemd/system/downloadservercli.service
-/opt/downloadservercli/DownloadServerCLI --systemd-socket --any > /etc/systemd/system/downloadservercli.socket
+/opt/downloadservercli/cloud.charging.open.DownloadServer --systemd-unit   --any --authorize-ssh-key root=/etc/downloadservercli/you.pub > /etc/systemd/system/downloadservercli.service
+/opt/downloadservercli/cloud.charging.open.DownloadServer --systemd-socket --any > /etc/systemd/system/downloadservercli.socket
 systemctl daemon-reload
 systemctl enable --now downloadservercli.socket downloadservercli.service
 ssh -p 22365 root@127.0.0.1
