@@ -1,11 +1,13 @@
 #!/bin/sh
+#
+# Re-register every submodule listed in .gitmodules.
 
 set -e
 
 git config -f .gitmodules --get-regexp '^submodule\..*\.path$' |
-    while read path_key path
+    while read -r path_key path
     do
-        url_key=$(echo $path_key | sed 's/\.path/.url/')
-        url=$(git config -f .gitmodules --get "$url_key")
-        git submodule add $url $path
+        url_key="$(printf '%s' "$path_key" | sed 's/\.path$/.url/')"
+        url="$(git config -f .gitmodules --get "$url_key")"
+        git submodule add "$url" "$path"
     done

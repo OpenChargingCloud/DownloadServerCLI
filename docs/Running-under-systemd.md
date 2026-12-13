@@ -165,8 +165,10 @@ As anywhere else - see [Areas and files](../README.md#areas-and-files):
 - on the **Files** page of the web interface, or by the JSON API;
 - over SFTP: `sftp -P 22365 root@downloads.example.org`, then
   `put station-4.2.1.bin /firmware/`;
-- by hand, as root, into the area's directory:
-  `cp station-4.2.1.bin /var/lib/downloadservercli/files/firmware/`.
+- by hand, as root, into the area's directory - copied under a leading dot
+  first so nobody downloads half of a large file while it is still being
+  written:
+  `cp station-4.2.1.bin /var/lib/downloadservercli/files/firmware/.station-4.2.1.bin && mv /var/lib/downloadservercli/files/firmware/.station-4.2.1.bin /var/lib/downloadservercli/files/firmware/station-4.2.1.bin`.
 
 The charging stations then fetch `http://downloads.example.org:8365/firmware/station-4.2.1.bin`,
 with the credentials of a downloader (`downloaders add <name>` over SSH), or

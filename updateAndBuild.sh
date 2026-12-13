@@ -1,6 +1,11 @@
 #!/bin/bash
 #
-# Pull everything and build it.
+# Maintainer helper: pull this repository, move EVERY submodule to the tip of
+# its own master branch (overriding the pinned gitlinks, which marks the tree
+# dirty until the new gitlinks are committed), and build the solution.
+#
+# To build the tested, pinned gitlinks instead, run:
+#   git pull --ff-only && git submodule update --init --recursive && dotnet build DownloadServerCLI.slnx
 
 set -e
 

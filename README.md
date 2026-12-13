@@ -13,9 +13,22 @@ both in a web interface, a JSON API and a prompt - at the console and over
 SSH - until 'quit' or Ctrl+C.
 
 What a charging station is given as the location of OCPP's UpdateFirmware or
-SignedUpdateFirmware is a download URL of this server, with the credentials of
-its account in it; whatever it fetches is recorded at once - by time, filtered
-by downloader and by file.
+SignedUpdateFirmware is a download URL of this server - authenticated by mutual
+TLS (mTLS) with the station's client certificate, by HTTP Basic Auth with the
+credentials of its account, or over SFTP with its SSH key -; whatever it
+fetches is recorded at once, by time, filtered by downloader and by file.
+
+The server itself stays OCPP-agnostic: for `SignedUpdateFirmware`, a build
+pipeline (`publisher`) simply publishes the three files - the firmware image
+(e.g. `station-4.2.1.bin`), the firmware signing certificate chain including CA
+certificates (`station-4.2.1.pem`), and the firmware signature
+(`station-4.2.1.sig`) - in `/firmware/` (or separate areas). The CSMS (signed
+in with an API key in the `csms` role) reads the signing certificate chain and
+signature via `GET /api/v1/downloadServer/files/{area}/{name}/content` - which
+is not counted as a station download in `downloads.jsonl` - and assembles the
+`SignedUpdateFirmwareRequest` itself. Diagnostic and log uploads from charging
+stations (OCPP's GetDiagnostics and GetLog) are not part of this server either:
+those belong entirely to [LogServerCLI](https://github.com/OpenChargingCloud/LogServerCLI).
 
 It is a sibling of [LogServerCLI](https://github.com/OpenChargingCloud/LogServerCLI),
 [DNSServerCLI](https://github.com/OpenChargingCloud/DNSServerCLI),
@@ -79,6 +92,10 @@ Every switch of the download server says for one start what the
 | `--download-https` | HTTP downloads over TLS, with the certificate store's identity for the listener `download` |
 | `--download-https-cert <file>` | the same with a certificate in a PEM file - certbot's `fullchain.pem` |
 | `--download-https-key <file>` | its key, where that is a file of its own - certbot's `privkey.pem` |
+| `--download-mtls` | require a TLS client certificate on the download port (mTLS), chaining to `clientRoot` in the certificate store (or `--download-mtls-ca`) |
+| `--download-mtls-optional` | ask for a TLS client certificate on the download port, falling back to HTTP Basic Auth where none is presented |
+| `--download-mtls-ca <file>` | PEM file with the CA certificate(s) client certificates on the download port must chain to (hot-reloaded) |
+| `--download-mtls-known-only` | accept only client certificates whose common name (`CN`) matches an active `downloader` account |
 | `--download-url <url>` | the URL charging stations reach the download port at (guessed where not given) |
 | `--files <directory>` | where the areas and the record of the downloads lie (`files` beside the configuration file) |
 | `--areas <area>[,<area>...]` | the areas files are offered in (`firmware`) |
@@ -127,23 +144,27 @@ disk is what is offered: a file is offered as soon as it is in its area's
 directory, and no longer once it is gone. Files are published
 
 * on the **Files** page, or with `PUT /api/v1/downloadServer/files/<area>/<name>` -
-  in one request up to what the web interface's HTTP server takes as one,
-  a larger file in parts (`?offset=<byte>`, the last with `&final=true`), as
-  the Files page sends it. That server waits five minutes for the body of
-  one request - `"web": { "requestBodyTimeout": <seconds> }` in the
-  configuration file says how long otherwise, WWCP_Node's key, a second to a
+  streamed directly to disk in one request up to `maxFileSize` (and what the web
+  interface's HTTP server accepts as a streamed body, 4 GiB by default), or sent
+  in parts (`?offset=<byte>`, the last with `&final=true`), as
+  the Files page sends a file larger than 4 MiB. That server waits five minutes
+  for the body of one request - `"web": { "requestBodyTimeout": <seconds> }` in
+  the configuration file says how long otherwise, WWCP_Node's key, a second to a
   day -: over a line too slow for a part of 4 MiB in that time, the
   Files page sends it again half as large - down to 64 KiB - and nothing of
   the part that took too long is kept;
 * over SFTP, by an account that may publish them - the `publisher` role, or
   an administrator: `sftp> put station-4.2.1.bin /firmware/`;
-* by putting them in the area's directory by hand.
+* by putting them in the area's directory by hand (for a large file, copy it
+  under a leading dot - `.station-4.2.1.bin`, which is never offered - and
+  `mv` it to its name once complete).
 
 A file published over the JSON API or over SFTP is written under a hidden name
 and moved into place once it is complete, so that nobody downloads half of it;
-what a publication that never finished left behind is taken away at the next
-start. `files remove firmware/station-4.2.1.bin` - or the button beside it -
-offers a file no more; what was downloaded of it stays recorded.
+what a publication that never finished left behind is swept away after a day
+and at the next start. `files remove firmware/station-4.2.1.bin` - or the
+button beside it - offers a file no more; what was downloaded of it stays
+recorded.
 
 
 ### Downloaders
@@ -157,8 +178,11 @@ downloaders add CS001 The charger in the yard
 ```
 
 which answers with the password of the new account, shown this once.
-`downloaders password CS001` makes it a new one, `downloaders remove CS001`
-takes the role away again; what it downloaded stays recorded.
+`downloaders password CS001` makes it a new one,
+`downloaders sshKeys CS001 add <authorized_keys line>` lets an SSH public key
+in for SFTP without a password (also managed directly on the **Downloaders**
+page and over the JSON API), and `downloaders remove CS001` takes the role
+away again; what it downloaded stays recorded.
 
 
 ### Downloading by HTTP GET
@@ -184,9 +208,11 @@ curl -u CS001:<password> -O http://127.0.0.1:8365/firmware/station-4.2.1.bin
 It answers `200` with the file, or `206` with one `Range` of bytes of it - a
 download that stopped takes up where it stopped; `If-Range` by the file's
 SHA-256 (its `ETag`) or by its time of writing; `HEAD` for what a `GET` would
-say. `401` without credentials (or with wrong ones), `403` for an account that
-may not download, `404` for a file that is not offered, `416` for a range
-beyond the end. Nothing else is served on that port.
+say. `401` without credentials (or with wrong ones), `429` (`Retry-After: 60`)
+when an address fails HTTP sign-in too often within a minute (the node's
+`"signIns": { "maxFailedPerMinute": 5 }` brake), `403` for an account that may
+not download, `404` for a file that is not offered, `416` for a range beyond
+the end. Nothing else is served on that port.
 
 The file - or the range of it - is sent from the disk as the charging station
 reads it, and never held in memory: a download costs a buffer or two of
@@ -205,6 +231,18 @@ is never shown here - or `{ "certificate": { "fullchain": "<file>",
 "privateKey": "<file>" } }`, read again whenever the files change. With
 nothing to show, a connection is refused rather than served in the clear.
 
+For **mutual TLS (mTLS)** on the download port, `"tls"` also accepts
+`"clientCertificates": "required"` (or `"optional"`, where stations without a
+client certificate fall back to HTTP Basic Auth; `--download-mtls` /
+`--download-mtls-optional`), `"clientCA": "store"` (the certificate store's
+switched-on `clientRoot` entries, with `tlsIntermediate` CAs to build chains,
+never the OS browser trust store) or a hot-reloaded PEM CA bundle path
+(`--download-mtls-ca`), and `"knownDownloadersOnly": true`
+(`--download-mtls-known-only`) when the client certificate's `CN` must match an
+active `downloader` account. With mTLS, `firmware.location` carries no password
+in the URL (`https://firmware.example.org:8365/firmware/station-4.2.1.bin`),
+and downloads are recorded under the station's `CN` (or account ID).
+
 Over plain HTTP the file can be changed on its way and the password crosses
 the network in the clear, and the download server says so at every start -
 unless `publicURL` says `https`, which means a proxy in front speaks TLS.
@@ -220,7 +258,8 @@ it listens on every address, and the log says so.
 
 The node's SSH server serves an SFTP tree, and the download server adds one
 directory an area to it. A downloader signs in with one of its SSH keys -
-given to it with `sshKeys` or `--authorize-ssh-key CS001=<file>` - or, where
+given to it on the **Downloaders** page, with `downloaders sshKeys CS001 add ...`,
+`sshKeys` or `--authorize-ssh-key CS001=<file>` - or, where
 the `ssh` section says `"passwords": true`, with its password, and fetches:
 
 ```
@@ -228,7 +267,8 @@ sftp -P 22365 CS001@firmware.example.org
 sftp> get /firmware/station-4.2.1.bin
 ```
 
-A downloader may read the areas, and write nothing in them.
+A downloader may read the offered areas and write nothing in them; it sees no
+`/logs` over SFTP and gets no interactive command line over SSH.
 
 
 ### The configuration
@@ -256,11 +296,12 @@ section of the download server, with every key and its default:
 }
 ```
 
-`tls` is `{ "certificate": "store" }` or `{ "certificate": { "fullchain":
-"<file>", "privateKey": "<file>" } }` for HTTPS on the download port, paths
-beside the configuration file, and no `redirectPort`; `publicURL` the URL
-charging stations are told, `http` or `https`, without credentials, query or
-fragment.
+`tls` is `{ "certificate": "store", "clientCertificates": "none" | "optional" |
+"required", "clientCA": "store" | "<pem-file>", "knownDownloadersOnly": false }`
+(or `{ "certificate": { "fullchain": "<file>", "privateKey": "<file>" }, ... }`)
+for HTTPS and optional/required mTLS on the download port, paths beside the
+configuration file, and no `redirectPort`; `publicURL` the URL charging
+stations are told, `http` or `https`, without credentials, query or fragment.
 
 An area is named with lower-case letters, digits, `-` and `_`; `logs` is
 every node's own over SFTP and cannot be one. SFTP is served by default on a
@@ -292,7 +333,7 @@ Beside every node's commands:
   area or of one; or one offered no more;
 * `downloads [<downloader>]` - the newest downloads, of every downloader or
   of one;
-* `downloaders [add <name> [<what it is called>] | password <name> | remove <name>]`.
+* `downloaders [add <name> [<what it is called>] | password <name> | sshKeys <name> [add <key> | remove <fingerprint>] | remove <name>]`.
 
 The prompt is the console's, and every account's over SSH:
 `ssh -p 22365 root@127.0.0.1`.
@@ -316,8 +357,10 @@ server has four pages of its own:
 * **Download server** - how files are offered, the URL a charging station is
   given and where the port listens, the certificate the download port shows,
   the `curl` and `sftp` lines to try it with, and what is offered.
-* **Downloaders** - the accounts in the downloader role, how many downloads
-  each made and when last; made with a form, given a new password, taken away.
+* **Downloaders** - the accounts in the downloader role, their SSH keys for
+  SFTP, how many downloads each made and when last; made with a form (with an
+  optional SSH public key right away), given a new password, given or switched
+  off SSH keys, taken away.
 
 The frontend is TypeScript and SCSS, drawn with lit-html and bundled by
 webpack, in `libs/DownloadServer/DownloadServer/Frontend`; what every kind of
@@ -340,10 +383,13 @@ signed in at `/ext/login`:
 | `PUT  v1/downloadServer/files/{area}/{name}?offset=N` | one part of it, at byte N - `0` begins anew -, with `&final=true` the last; `409` with `received` where N is not where the parts before ended |
 | `POST v1/downloadServer/files/{area}/{name}/remove` | the file offered no more |
 | `GET  v1/downloadServer/downloads` | the downloads - `?downloader=`, `?area=`, `?file=`, `?since=`, `?until=`, `?order=newest\|oldest`, `?skip=`, `?take=` |
-| `GET  v1/downloadServer/downloaders` | the downloaders |
-| `POST v1/downloadServer/downloaders` | `{ "id", "name"? }` - a downloader more, answered with its password |
+| `GET  v1/downloadServer/downloaders` | the downloaders, with their SSH keys |
+| `POST v1/downloadServer/downloaders` | `{ "id", "name"?, "sshKey"?, "sshKeyLabel"? }` - a downloader more, answered with its password |
 | `POST v1/downloadServer/downloaders/password` | `{ "id" }` - a new password |
 | `POST v1/downloadServer/downloaders/remove` | `{ "id" }` - no longer a downloader |
+| `POST v1/downloadServer/downloaders/sshKeys` | `{ "id", "key", "label"? }` - an SSH public key let in for a downloader |
+| `POST v1/downloadServer/downloaders/sshKeys/switch` | `{ "id", "fingerprint", "disabled" }` - an SSH key of a downloader switched off or on |
+| `POST v1/downloadServer/downloaders/sshKeys/remove` | `{ "id", "fingerprint" }` - an SSH key of a downloader taken away |
 
 The event stream `v1/events` says `download`, `filePublished` and
 `fileRemoved` as they happen.
@@ -355,12 +401,13 @@ Four resources beside the node's: `files` - read, listed and fetched through
 the web interface; edited, published and taken away - `downloads` - read, the
 record of every download - `downloaders` - read, listed; edited, made, given a
 new password, taken away - and `download` - run, a file fetched by HTTP or
-over SFTP. Three roles beside the node's viewer and administrators:
+over SFTP. Four roles beside the node's viewer, support and administrators:
 
 | role | |
 |---|---|
-| `downloader` | downloads files, and nothing else - a charging station, a local controller |
-| `publisher` | sees, publishes and takes away files, and downloads them - a build pipeline; sees no downloads |
+| `downloader` | downloads files, and nothing else (no logs, no event stream, no `/logs` over SFTP, no SSH shell) - a charging station, a local controller |
+| `publisher` | sees, publishes and takes away files, and downloads them - a build pipeline; sees no downloads and no logs |
+| `csms` | reads offered files (including `/content` for signing certificates and signatures) and downloads, and manages `downloader` accounts and SSH keys - a CSMS driving firmware updates |
 | `operator` | looks at everything, publishes and takes away files, asks the name and time servers; makes no downloaders |
 
 
@@ -435,6 +482,6 @@ This software is Open Source under the **Affero GPL 3.0 license**.
 We appreciate your participation in this ongoing project, and your help to
 improve it and the e-mobility ICT in general. If you find bugs, want to
 request a feature or send us a pull request, feel free to use the normal
-GitHub features to do so. For this please read the Contributor License
-Agreement carefully and send us a signed copy or use a similar free and
-open license.
+GitHub features to do so. For this please read the
+[Contributor License Agreement](Contributor%20License%20Agreement.txt)
+carefully and send us a signed copy or use a similar free and open license.

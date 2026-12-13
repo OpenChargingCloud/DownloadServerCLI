@@ -63,7 +63,8 @@ namespace cloud.charging.open.DownloadServer
                                    "\"downloadServer\" section says otherwise - see the README.",
             CertificateKinds:      DownloadServerNode.CertificateKinds,
             Synopsis:              [ "[--download-port <n>]", "[--download-listen <address>]", "[--download-https]", "[--download-https-cert <file>]",
-                                     "[--download-https-key <file>]", "[--download-url <url>]", "[--files <directory>]", "[--areas <area>[,<area>...]]",
+                                     "[--download-https-key <file>]", "[--download-mtls | --download-mtls-optional]", "[--download-mtls-ca <file>]",
+                                     "[--download-mtls-known-only]", "[--download-url <url>]", "[--files <directory>]", "[--areas <area>[,<area>...]]",
                                      "[--no-http-downloads | --no-sftp-downloads]", "[--anonymous-downloads]" ],
             AfterTheWebInterface: [
                 .. NodeUsage.Wrap("The files and their downloads - each of these says for this start what the \"downloadServer\" " +
@@ -80,6 +81,13 @@ namespace cloud.charging.open.DownloadServer
                                                                     "Not --https, which is the web interface's."),
                 .. NodeUsage.Switch("--download-https-cert <file>", "the same with the certificate and its intermediates in a PEM file instead - certbot's fullchain.pem."),
                 .. NodeUsage.Switch("--download-https-key <file>",  "the key that goes with it, where that is in a file of its own - certbot's privkey.pem."),
+                .. NodeUsage.Switch("--download-mtls",              "require a TLS client certificate on the download port (mutual TLS), chaining to a 'clientRoot' " +
+                                                                    "in the certificate store (or --download-mtls-ca); turns TLS on for the download port."),
+                .. NodeUsage.Switch("--download-mtls-optional",     "ask for a TLS client certificate on the download port, falling back to HTTP Basic Auth where " +
+                                                                    "none is presented."),
+                .. NodeUsage.Switch("--download-mtls-ca <file>",    "the PEM file with the CA certificate(s) client certificates on the download port must chain to, " +
+                                                                    "reloaded when it changes, instead of the certificate store's 'clientRoot' entries."),
+                .. NodeUsage.Switch("--download-mtls-known-only",   "accept only client certificates whose common name (CN) matches an active downloader account."),
                 .. NodeUsage.Switch("--download-url <url>",         "the URL charging stations reach the download port at - a name rather than an address, a " +
                                                                     "proxy's \"https\" in front - which the banner and the web interface tell them (default: " +
                                                                     "guessed from --download-listen, or the name of this machine)."),
@@ -217,113 +225,48 @@ namespace cloud.charging.open.DownloadServer
         #endregion
 
 
-        #region (private static) DownloadPortOf(Rest)
+        #region ParseArguments(Arguments, out Parsed, out Overrides, Out = null, Error = null)
 
         /// <summary>
-        /// The port files are offered on by HTTP GET, as the download server's
-        /// own switches say it: --download-port, the default without it, none
-        /// with --no-http-downloads. For the unit --systemd-unit writes, before
-        /// these switches are read for the start; one a configuration file says
-        /// instead is on the machine the unit is for, and not known here.
+        /// Parse and validate every switch - every node's and the download
+        /// server's own - before writing a systemd unit or starting the node:
+        /// returns the exit code where the program ends here (0 for --help,
+        /// --systemd-unit and --systemd-socket; 2 for a switch that cannot be
+        /// followed), or null when the download server is to run.
         /// </summary>
-        /// <param name="Rest">The download server's own switches, as they were typed.</param>
-        private static IPPort? DownloadPortOf(IReadOnlyList<String> Rest)
+        public static Int32? ParseArguments(String[]                                                 Arguments,
+                                            out NodeArguments                                        Parsed,
+                                            out Func<DownloadServerSettings, DownloadServerSettings> Overrides,
+                                            TextWriter?                                              Out    = null,
+                                            TextWriter?                                              Error  = null)
         {
 
-            if (Rest.Contains("--no-http-downloads"))
-                return null;
+            Parsed     = NodeArguments.Parse(Arguments);
+            Overrides  = static settings => settings;
+            Error    ??= Console.Error;
 
-            for (var i = 0; i + 1 < Rest.Count; i++)
-                if (Rest[i] == "--download-port" && UInt16.TryParse(Rest[i + 1], out var port) && port > 0)
-                    return IPPort.Parse(port);
+            if (Parsed.WantsHelp || Parsed.Problem is not null)
+                return Parsed.Refused(Usage, Out, Error);
 
-            return DownloadServerSettings.DefaultHTTPDownloadPort;
+            var forAUnit = Parsed.WantsSystemdUnit || Parsed.WantsSystemdSocket;
 
-        }
+            IPPort?                 downloadPort          = null;
+            IPAddress?              downloadListen        = null;
+            String?                 files                 = null;
+            IReadOnlyList<String>?  areas                 = null;
+            var                     noHTTP                = false;
+            var                     noSFTP                = false;
+            var                     anonymous             = false;
+            var                     downloadHTTPS         = false;
+            String?                 downloadCert          = null;
+            String?                 downloadKey           = null;
+            var                     downloadMTLS          = false;
+            var                     downloadMTLSOptional  = false;
+            String?                 downloadClientCA      = null;
+            var                     downloadKnownOnly     = false;
+            Uri?                    downloadURL           = null;
 
-        #endregion
-
-        #region (private static) DownloadListensOf(Rest) / FilesOf(Rest)
-
-        /// <summary>
-        /// The socket of the download port as a line of the .socket unit
-        /// --systemd-socket writes: ListenStream= on the port of --download-port
-        /// and the address of --download-listen - every address without it, as
-        /// the download port listens without it -, and none with
-        /// --no-http-downloads. The download server takes it by that port.
-        /// </summary>
-        /// <param name="Rest">The download server's own switches, as they were typed.</param>
-        private static IEnumerable<String> DownloadListensOf(IReadOnlyList<String> Rest)
-        {
-
-            if (DownloadPortOf(Rest) is not IPPort port)
-                yield break;
-
-            var address = "";
-
-            for (var i = 0; i + 1 < Rest.Count; i++)
-                if (Rest[i] == "--download-listen" && DownloadServerSettings.TryParseListen(Rest[i + 1], out var listen) &&
-                    (IPAddress) listen! is var one && DownloadServerSettings.TextOf(one) != "any")
-                    address = one.IsIPv6 ? $"[{one}]:" : $"{one}:";
-
-            yield return $"ListenStream={address}{port}";
-
-        }
-
-        /// <summary>
-        /// The directory of --files, which the download server writes into:
-        /// one elsewhere than beside the configuration is made writable by the
-        /// unit --systemd-unit writes.
-        /// </summary>
-        /// <param name="Rest">The download server's own switches, as they were typed.</param>
-        private static String? FilesOf(IReadOnlyList<String> Rest)
-        {
-
-            for (var i = 0; i + 1 < Rest.Count; i++)
-                if (Rest[i] == "--files" && !String.IsNullOrWhiteSpace(Rest[i + 1]))
-                    return Rest[i + 1];
-
-            return null;
-
-        }
-
-        #endregion
-
-
-        public static async Task<Int32> Main(String[] Arguments)
-        {
-
-            Console.OutputEncoding = System.Text.Encoding.UTF8;
-
-            #region Arguments
-
-            // Every node's switches first. What is left is the download
-            // server's own, as it was typed.
-            var arguments = NodeArguments.Parse(Arguments);
-
-            // For --systemd-unit and --systemd-socket: the download port is one
-            // of the ports the unit gives the capability for where it is below
-            // 1024 - --download-port 443 -, and one of the sockets the .socket
-            // unit holds; the directory of --files one it may write into.
-            if (arguments.Refused(Usage,
-                                  MorePorts:        [ DownloadPortOf(arguments.Rest) ],
-                                  MoreDirectories:  [ FilesOf(arguments.Rest) ],
-                                  MoreListens:      DownloadListensOf(arguments.Rest)) is Int32 refused)
-                return refused;
-
-            IPPort?                 downloadPort    = null;
-            IPAddress?              downloadListen  = null;
-            String?                 files           = null;
-            IReadOnlyList<String>?  areas           = null;
-            var                     noHTTP          = false;
-            var                     noSFTP          = false;
-            var                     anonymous       = false;
-            var                     downloadHTTPS   = false;
-            String?                 downloadCert    = null;
-            String?                 downloadKey     = null;
-            Uri?                    downloadURL     = null;
-
-            var rest = arguments.Rest;
+            var rest = Parsed.Rest;
 
             for (var i = 0; i < rest.Count; i++)
             {
@@ -338,7 +281,7 @@ namespace cloud.charging.open.DownloadServer
                         }
                         else
                         {
-                            NodeProgram.Say(Console.Error, "Missing or invalid port number after --download-port!");
+                            NodeProgram.Say(Error, "Missing or invalid port number after --download-port!");
                             return 2;
                         }
                         break;
@@ -347,7 +290,7 @@ namespace cloud.charging.open.DownloadServer
                         if (!NodeArguments.TryTakeValue(rest, ref i, out var listenText) ||
                             !DownloadServerSettings.TryParseListen(listenText, out downloadListen))
                         {
-                            NodeProgram.Say(Console.Error, "Missing or invalid address after --download-listen: an IPv4 or IPv6 address, or \"any\"!");
+                            NodeProgram.Say(Error, "Missing or invalid address after --download-listen: an IPv4 or IPv6 address, or \"any\"!");
                             return 2;
                         }
                         break;
@@ -355,7 +298,7 @@ namespace cloud.charging.open.DownloadServer
                     case "--files":
                         if (!NodeArguments.TryTakeValue(rest, ref i, out var directory) || String.IsNullOrWhiteSpace(directory))
                         {
-                            NodeProgram.Say(Console.Error, "Missing directory after --files!");
+                            NodeProgram.Say(Error, "Missing directory after --files!");
                             return 2;
                         }
                         files = directory;
@@ -364,12 +307,12 @@ namespace cloud.charging.open.DownloadServer
                     case "--areas":
                         if (!NodeArguments.TryTakeValue(rest, ref i, out var areasText))
                         {
-                            NodeProgram.Say(Console.Error, "Missing areas after --areas: one name, or several between commas, e.g. --areas firmware,configuration");
+                            NodeProgram.Say(Error, "Missing areas after --areas: one name, or several between commas, e.g. --areas firmware,configuration");
                             return 2;
                         }
                         if (!TryParseAreas(areasText, out var parsedAreas, out var areasProblem))
                         {
-                            NodeProgram.Say(Console.Error, areasProblem);
+                            NodeProgram.Say(Error, areasProblem);
                             return 2;
                         }
                         areas = parsedAreas;
@@ -393,63 +336,147 @@ namespace cloud.charging.open.DownloadServer
 
                     case "--download-https-cert":
                     case "--download-https-key":
+                    case "--download-mtls-ca":
                         var which = rest[i];
                         if (!NodeArguments.TryTakeValue(rest, ref i, out var pemFile) || String.IsNullOrWhiteSpace(pemFile))
                         {
-                            NodeProgram.Say(Console.Error, $"Missing PEM file after {which}!");
+                            NodeProgram.Say(Error, $"Missing PEM file after {which}!");
                             return 2;
                         }
-                        if (!File.Exists(pemFile))
+                        if (!forAUnit && !File.Exists(pemFile))
                         {
-                            NodeProgram.Say(Console.Error, $"{which}: there is no file '{pemFile}'.");
+                            NodeProgram.Say(Error, $"{which}: there is no file '{pemFile}'.");
                             return 2;
                         }
+                        var resolvedPem = forAUnit ? pemFile : Path.GetFullPath(pemFile);
                         if (which == "--download-https-cert")
-                            downloadCert = Path.GetFullPath(pemFile);
+                            downloadCert     = resolvedPem;
+                        else if (which == "--download-https-key")
+                            downloadKey      = resolvedPem;
                         else
-                            downloadKey  = Path.GetFullPath(pemFile);
+                            downloadClientCA = resolvedPem;
+                        break;
+
+                    case "--download-mtls":
+                        downloadMTLS = true;
+                        break;
+
+                    case "--download-mtls-optional":
+                        downloadMTLSOptional = true;
+                        break;
+
+                    case "--download-mtls-known-only":
+                        downloadKnownOnly = true;
                         break;
 
                     case "--download-url":
                         if (!NodeArguments.TryTakeValue(rest, ref i, out var urlText) ||
-                            !DownloadServerSettings.TryParsePublicURL(urlText, out downloadURL, out var urlError))
+                            !DownloadServerSettings.TryParsePublicURL(urlText, out downloadURL, out _))
                         {
-                            NodeProgram.Say(Console.Error, "Missing or invalid URL after --download-url, as \"https://downloads.example.org:8365/\"!");
+                            NodeProgram.Say(Error, "Missing or invalid URL after --download-url, as \"https://downloads.example.org:8365/\"!");
                             return 2;
                         }
                         break;
 
                     default:
-                        return NodeArguments.Unknown(rest[i], Usage);
+                        return NodeArguments.Unknown(rest[i], Usage, Out, Error);
 
                 }
             }
 
             if (downloadHTTPS && downloadCert is not null)
             {
-                NodeProgram.Say(Console.Error, "--download-https shows the certificate store's identity and --download-https-cert the one in a file: give one of them.");
+                NodeProgram.Say(Error, "--download-https shows the certificate store's identity and --download-https-cert the one in a file: give one of them.");
                 return 2;
             }
 
             if (downloadKey is not null && downloadCert is null)
             {
-                NodeProgram.Say(Console.Error, "--download-https-key is the key of the certificate --download-https-cert names: give that as well.");
+                NodeProgram.Say(Error, "--download-https-key is the key of the certificate --download-https-cert names: give that as well.");
                 return 2;
             }
 
-            if (downloadCert is not null && downloadKey is null && !File.ReadAllText(downloadCert).Contains("PRIVATE KEY", StringComparison.Ordinal))
+            if (!forAUnit && downloadCert is not null && downloadKey is null && !File.ReadAllText(downloadCert).Contains("PRIVATE KEY", StringComparison.Ordinal))
             {
-                NodeProgram.Say(Console.Error, $"--download-https-cert: '{downloadCert}' holds no private key. Give the file of its key with --download-https-key.");
+                NodeProgram.Say(Error, $"--download-https-cert: '{downloadCert}' holds no private key. Give the file of its key with --download-https-key.");
                 return 2;
             }
 
-            var downloadTLS = downloadHTTPS          ? new WebTLSConfiguration(WebCertificateSource.Store)
-                            : downloadCert is not null ? new WebTLSConfiguration(new WebCertificateSource(downloadCert, downloadKey))
+            if (downloadMTLS && downloadMTLSOptional)
+            {
+                NodeProgram.Say(Error, "Give either --download-mtls (client certificate required) or --download-mtls-optional (fallback to HTTP Basic Auth), not both.");
+                return 2;
+            }
+
+            if ((downloadClientCA is not null || downloadKnownOnly) && !downloadMTLS && !downloadMTLSOptional)
+            {
+                NodeProgram.Say(Error, "--download-mtls-ca and --download-mtls-known-only configure mTLS on the download port: give --download-mtls or --download-mtls-optional as well.");
+                return 2;
+            }
+
+            // For --systemd-unit and --systemd-socket: validated first, so a
+            // misspelled or contradictory switch never lands in a unit file.
+            var unitDownloadPort  = noHTTP ? (IPPort?) null : downloadPort ?? DownloadServerSettings.DefaultHTTPDownloadPort;
+            var listenAddress     = downloadListen is { } one && DownloadServerSettings.TextOf(one) != "any"
+                                        ? one.IsIPv6 ? $"[{one}]:" : $"{one}:"
+                                        : "";
+            String[] unitListens  = unitDownloadPort is IPPort port
+                                        ? [ $"ListenStream={listenAddress}{port}" ]
+                                        : [];
+
+            if (Parsed.Refused(Usage,
+                               Out:              Out,
+                               Error:            Error,
+                               MorePorts:        [ unitDownloadPort ],
+                               MoreDirectories:  [ files ],
+                               MoreListens:      unitListens) is Int32 refused)
+                return refused;
+
+            var certSource  = downloadHTTPS            ? WebCertificateSource.Store
+                            : downloadCert is not null ? new WebCertificateSource(downloadCert, downloadKey)
                             : null;
+            var clientMode  = downloadMTLS             ? (DownloadClientCertificates?) DownloadClientCertificates.Required
+                            : downloadMTLSOptional     ? DownloadClientCertificates.Optional
+                            : null;
+            var clientCA    = downloadClientCA is not null
+                                  ? new DownloadClientCASource(downloadClientCA)
+                                  : null;
+            var knownOnly   = downloadKnownOnly ? (Boolean?) true : null;
+
+            var downloadTLS = certSource is not null || clientMode is not null || clientCA is not null || knownOnly is not null
+                                  ? new DownloadTLSConfiguration(certSource, clientMode, clientCA, knownOnly)
+                                  : null;
+
+            Overrides = settings => settings with {
+                            HTTPPort       = downloadPort   ?? settings.HTTPPort,
+                            TLS            = downloadTLS is not null
+                                                 ? downloadTLS.Over(settings.TLS)
+                                                 : settings.TLS,
+                            PublicURL      = downloadURL    ?? settings.PublicURL,
+                            HTTPListen     = downloadListen ?? settings.HTTPListen,
+                            Directory      = files          ?? settings.Directory,
+                            Areas          = areas          ?? settings.Areas,
+                            HTTP           = !noHTTP && settings.HTTP,
+                            SFTP           = !noSFTP && settings.SFTP,
+                            AnonymousHTTP  = anonymous || settings.AnonymousHTTP
+                        };
+
+            return null;
+
+        }
+
+        #endregion
+
+
+        public static async Task<Int32> Main(String[] Arguments)
+        {
+
+            Console.OutputEncoding = System.Text.Encoding.UTF8;
+
+            if (ParseArguments(Arguments, out var arguments, out var commandLine) is Int32 ended)
+                return ended;
 
             var root = NodeProgram.RepositoryRoot("DownloadServerCLI.slnx");
-
-            #endregion
 
             #region The download server
 
@@ -473,17 +500,7 @@ namespace cloud.charging.open.DownloadServer
                            // The switches of this start, over the
                            // "downloadServer" section: for this start only,
                            // never written back.
-                           CommandLine:       settings => settings with {
-                                                  HTTPPort       = downloadPort   ?? settings.HTTPPort,
-                                                  TLS            = downloadTLS    ?? settings.TLS,
-                                                  PublicURL      = downloadURL    ?? settings.PublicURL,
-                                                  HTTPListen     = downloadListen ?? settings.HTTPListen,
-                                                  Directory      = files          ?? settings.Directory,
-                                                  Areas          = areas          ?? settings.Areas,
-                                                  HTTP           = !noHTTP && settings.HTTP,
-                                                  SFTP           = !noSFTP && settings.SFTP,
-                                                  AnonymousHTTP  = anonymous || settings.AnonymousHTTP
-                                              }
+                           CommandLine:       commandLine
                        );
             }
             catch (Exception e)

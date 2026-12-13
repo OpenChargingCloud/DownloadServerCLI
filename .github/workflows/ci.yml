@@ -101,6 +101,10 @@ jobs:
         timeout-minutes: 20
         run: dotnet test libs/DownloadServer/DownloadServerTests/DownloadServerTests.csproj --configuration Release --no-build --logger "console;verbosity=normal" --logger "trx;LogFileName=${{ matrix.leg }}.trx" --results-directory artifacts
 
+      - name: Test the CLI and systemd units
+        timeout-minutes: 5
+        run: dotnet test DownloadServerCLITests/DownloadServerCLITests.csproj --configuration Release --no-build --logger "console;verbosity=normal" --logger "trx;LogFileName=cli-${{ matrix.leg }}.trx" --results-directory artifacts
+
       # Does it start, and does it serve files? The web interface, the JSON API
       # shut to anyone not signed in, SSH, a download without credentials
       # refused, and a file published over the JSON API that a downloader made

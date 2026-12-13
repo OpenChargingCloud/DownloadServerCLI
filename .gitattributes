@@ -1,0 +1,5 @@
+# Shell scripts and systemd unit files MUST keep LF line endings, otherwise
+# bash/sh ("/bin/sh^M: bad interpreter") and systemd on Linux reject them.
+*.sh        text eol=lf
+*.service   text eol=lf
+*.socket    text eol=lf

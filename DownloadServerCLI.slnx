@@ -24,4 +24,5 @@
     <Project Path="libs/Urdr/UrdrTests/UrdrTests.csproj" />
   </Folder>
   <Project Path="DownloadServerCLI/DownloadServerCLI.csproj" />
+  <Project Path="DownloadServerCLITests/DownloadServerCLITests.csproj" />
 </Solution>
