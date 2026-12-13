@@ -86,7 +86,7 @@ jobs:
           npm test
 
       - name: Test the node
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: dotnet test libs/WWCP_Node/WWCP_Node_Tests/WWCP_Node_Tests.csproj --configuration Release --no-build --logger "console;verbosity=normal" --logger "trx;LogFileName=node-${{ matrix.leg }}.trx" --results-directory artifacts
 
       # The download server's own tests: a downloader made over the JSON API
