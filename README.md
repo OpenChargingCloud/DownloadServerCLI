@@ -416,6 +416,7 @@ over SFTP. Four roles beside the node's viewer, support and administrators:
 | | |
 |---|---|
 | `DownloadServerCLI/` | the command line: the download server's own switches, and its lines of what the console says at a start |
+| `DownloadServerCLITests/` | its tests: the switches, the systemd units in `deploy/`, and a start |
 | `libs/DownloadServer/` | the download server itself - its settings, the areas and their files, the download port, the SFTP areas, the record of the downloads, the downloaders, its JSON API, what can be typed at it - and its tests |
 | `libs/DownloadServer/DownloadServer/Frontend/` | the web interface: TypeScript and SCSS, bundled by webpack |
 | `libs/WWCP_Node/` | what every one of these programs shares |
