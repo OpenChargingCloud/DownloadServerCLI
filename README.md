@@ -424,6 +424,7 @@ over SFTP. Four roles beside the node's viewer, support and administrators:
 | `libs/Hermod/` | the network below all of them: HTTP, TLS, SSH, SFTP and DNS |
 | `libs/Norn/` | NTS and NTP, with which the node checks its clock |
 | `libs/Styx/`, `libs/Urdr/` | the basics below that, and time stamps (RFC 3161) |
+| `libs/MetrologicalCBOR.NET/`, `libs/COSE.NET/`, `libs/TOTP.NET/` | what Styx, WWCP_Core and Hermod need beside them: CBOR with units, signatures, one-time passwords |
 | `deploy/` | the systemd units, as `--systemd-unit` and `--systemd-socket` write them |
 | `docs/` | the guide to running it under systemd, and the picture of the test environment |
 | `.github/workflows/` | what runs on every push, and what runs at night |
