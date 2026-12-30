@@ -27,10 +27,11 @@ Use English for code, comments, documentation and commit messages.
 | Web interface parts shared by every kind of node (`@node/...`) | `libs/WWCP_Node/Frontend/` |
 | HTTP, TLS, SSH, SFTP, DNS | `libs/Hermod/` |
 | NTS and NTP; RFC 3161 time stamps; basics | `libs/Norn/`, `libs/Urdr/`, `libs/Styx/` |
+| CBOR with units; signatures; one-time passwords | `libs/MetrologicalCBOR.NET/`, `libs/COSE.NET/`, `libs/TOTP.NET/` |
 | The systemd units, as the program writes them | `deploy/` |
 
-Fix a problem where it is, not by working around it here. `WWCP_Node`, `Hermod`, `Norn`,
-`Urdr` and `Styx` are used by other programs too: a change there must hold for all of them.
+Fix a problem where it is, not by working around it here. Everything in `libs/` is
+used by other programs too: a change there must hold for all of them.
 
 ## Rules to keep
 
@@ -110,6 +111,9 @@ npm test
   to build: it changes what is tested here.
 - After advancing submodules, build the whole solution and run the tests above, and name
   the new commits in the commit message.
+- COSE.NET carries a MetrologicalCBOR.NET of its own. `MetrologicalCBORProject` in
+  `Directory.Build.props` has every project build the one in `libs/` instead. Keep that: two
+  copies are two types that do not match.
 - Update a NuGet package in every project that uses it, across the submodules. TypeScript
   stays at 6.0.3.
 
